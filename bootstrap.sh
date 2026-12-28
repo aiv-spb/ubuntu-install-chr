@@ -13,9 +13,9 @@ if (( EUID != 0 )); then
 fi
 as_root apt-get update
 as_root apt-get install -y git python3 iproute2 util-linux busybox-static file
-target="$HOME/ubuntu-install-chr-v0.1.4-test"
+target="$HOME/ubuntu-install-chr-v0.1.5-test"
 [[ ! -e $target ]] || { echo "Каталог уже существует, не перезаписываю: $target" >&2; exit 1; }
-git clone --depth 1 --branch v0.1.4-test https://github.com/aiv-spb/ubuntu-install-chr.git "$target"
+git clone --depth 1 --branch v0.1.5-test https://github.com/aiv-spb/ubuntu-install-chr.git "$target"
 cd "$target"
 echo 'Установка CHR только на временной BIOS VM. Выбранный диск будет ПОЛНОСТЬЮ СТЁРТ.'
 lsblk -o NAME,SIZE,TYPE,MOUNTPOINTS
