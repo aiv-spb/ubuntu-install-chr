@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# EXPERIMENTAL BIOS-only CHR installer for a disposable Ubuntu VM.
+# Экспериментальная установка CHR только для BIOS на временной Ubuntu VM.
 set -Eeuo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
-usage() { echo "Usage: sudo -E ./install-chr.sh --version X.Y.Z --disk /dev/vda [--write]"; }
+usage() { echo "Запуск: sudo -E ./install-chr.sh --version X.Y.Z --disk /dev/vda [--write]"; }
 version=''; disk=''; write=false
 while (($#)); do
   case "$1" in
@@ -14,39 +14,39 @@ while (($#)); do
   esac
 done
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && -n $disk ]] || { usage >&2; exit 2; }
-(( EUID == 0 )) || { echo 'Run as root with sudo -E' >&2; exit 1; }
-[[ ! -d /sys/firmware/efi ]] || { echo 'UEFI detected: official CHR UEFI image is not verified; refusing before disk write' >&2; exit 1; }
-[[ -n ${SSH_CONNECTION:-${SSH_CLIENT:-}} ]] || { echo 'SSH client missing; use sudo -E from the current SSH session' >&2; exit 1; }
+(( EUID == 0 )) || { echo 'Нужны права root (sudo -E)' >&2; exit 1; }
+[[ ! -d /sys/firmware/efi ]] || { echo 'Обнаружен UEFI: официальный образ CHR для UEFI не проверен; запись запрещена' >&2; exit 1; }
+[[ -n ${SSH_CONNECTION:-${SSH_CLIENT:-}} ]] || { echo 'Не найден SSH-клиент; запусти из текущего SSH-сеанса' >&2; exit 1; }
 for tool in python3 ip lsblk findmnt readlink blockdev busybox file df cp sync swapoff mount umount; do
-  command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
+  command -v "$tool" >/dev/null || { echo "Не найдена утилита: $tool" >&2; exit 1; }
 done
-file -b "$(command -v busybox)" | grep -q 'statically linked' || { echo 'Install busybox-static' >&2; exit 1; }
+file -b "$(command -v busybox)" | grep -q 'statically linked' || { echo 'Установи busybox-static' >&2; exit 1; }
 disk=$(readlink -f -- "$disk")
-[[ -b $disk && $(lsblk -dnro TYPE -- "$disk") == disk ]] || { echo 'Target must be a whole block disk' >&2; exit 1; }
+[[ -b $disk && $(lsblk -dnro TYPE -- "$disk") == disk ]] || { echo 'Цель должна быть целым блочным диском' >&2; exit 1; }
 root_source=$(readlink -f -- "$(findmnt -no SOURCE /)")
 root_parent=$(lsblk -no PKNAME -- "$root_source" | head -n1)
-[[ -n $root_parent && $disk == "/dev/$root_parent" ]] || { echo "Target $disk is not the direct Ubuntu boot disk; unsupported layout" >&2; exit 1; }
-echo "BIOS · Ubuntu root: $root_source · selected disk: $disk ($(blockdev --getsize64 "$disk") bytes)"
+[[ -n $root_parent && $disk == "/dev/$root_parent" ]] || { echo "Диск $disk не является прямым системным диском Ubuntu; схема не поддерживается" >&2; exit 1; }
+echo "BIOS · корень Ubuntu: $root_source · выбран диск: $disk ($(blockdev --getsize64 "$disk") байт)"
 python3 download.py --version "$version" --output ./chr-downloads
 source_image="$(pwd)/chr-downloads/chr-${version}.img"
-[[ -s $source_image ]] || { echo 'Verified CHR image missing' >&2; exit 1; }
+[[ -s $source_image ]] || { echo 'Проверенный образ CHR не найден' >&2; exit 1; }
 image_bytes=$(stat -c %s "$source_image")
-(( image_bytes < $(blockdev --getsize64 "$disk") )) || { echo 'CHR image is larger than target disk' >&2; exit 1; }
+(( image_bytes < $(blockdev --getsize64 "$disk") )) || { echo 'Образ CHR больше выбранного диска' >&2; exit 1; }
 if ! $write; then
-  echo 'PREFLIGHT ONLY. No disk write. For disposable test VM only, rerun with --write.'
+  echo 'ТОЛЬКО ПРОВЕРКА. Диск не изменён. Для временной VM повтори с --write.'
   exit 0
 fi
 ramdir=$(mktemp -d /dev/shm/chr-install.XXXXXXXX)
 trap 'rm -rf -- "$ramdir"' EXIT
 available=$(df -B1 --output=avail /dev/shm | tail -n1)
-(( available > image_bytes + 128*1024*1024 )) || { echo 'Not enough free RAM in /dev/shm' >&2; exit 1; }
+(( available > image_bytes + 128*1024*1024 )) || { echo 'Недостаточно свободной RAM в /dev/shm' >&2; exit 1; }
 cp -- "$(command -v busybox)" "$ramdir/busybox"
 cp -- "$source_image" "$ramdir/chr.img"
 python3 prepare-autorun.py --image "$ramdir/chr.img"
-echo "WARNING: all data on $disk will be destroyed. Provider console/recovery access is required."
-printf 'Type exactly "ERASE %s" to write: ' "$disk" >&2
+echo "ВНИМАНИЕ: все данные на $disk будут уничтожены. Нужен доступ к консоли/восстановлению провайдера."
+printf 'Для записи введи точно "ERASE %s": ' "$disk" >&2
 IFS= read -r answer </dev/tty
-[[ $answer == "ERASE $disk" ]] || { echo 'Cancelled'; exit 1; }
+[[ $answer == "ERASE $disk" ]] || { echo 'Отменено'; exit 1; }
 cat > "$ramdir/write.sh" <<'EOF'
 #!/bin/sh
 BB=$1; IMAGE=$2; DISK=$3
@@ -62,6 +62,6 @@ echo b >/proc/sysrq-trigger
 EOF
 swapoff -a
 sync
-echo 'Point of no return: remount read-only, overwrite disk, force reboot.' >&2
+echo 'Точка невозврата: файловая система станет read-only, диск будет перезаписан, VM перезагрузится.' >&2
 trap - EXIT
 exec "$ramdir/busybox" sh "$ramdir/write.sh" "$ramdir/busybox" "$ramdir/chr.img" "$disk"

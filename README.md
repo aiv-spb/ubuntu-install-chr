@@ -5,7 +5,7 @@ It accepts a direct root SSH login or a normal SSH user with `sudo`; in both cas
 
 **Warning:** `--write` irreversibly erases the entire selected system disk and reboots the VM. Use only on a disposable test VM with provider console/recovery access. This version has not yet passed an end-to-end VM test. Do not use on a production VPS.
 
-This replacement keeps Git history but removes the old split-partition and upstream VPN installers. It installs the official MikroTik CHR RAW image without a third partition. It does **not** use a third-party UEFI image: UEFI is detected automatically and refused before any disk write. `/32` and off-subnet gateways are also refused until tested.
+It installs the official MikroTik CHR RAW image without a third partition. It does **not** use a third-party UEFI image: UEFI is detected automatically and refused before any disk write. A `/32` address with an explicit `onlink` default gateway has experimental support; other off-subnet gateways are refused. The `/32` path has unit tests but no CHR boot/network test yet.
 
 ## Clean Ubuntu test VM
 
@@ -34,7 +34,13 @@ The `autorun.scr` comes from this repository's first version, with IPv6 disabled
 ## Limitations
 
 - BIOS only; UEFI refuses. No claim of UEFI support with official images.
-- Direct non-LVM root partition only. No `/32` or off-subnet gateway.
+- Direct non-LVM root partition only. `/32` requires an `onlink` default gateway and remains unverified on a booted CHR.
 - Exact Long-term release selection is manual; the example version is not a claim that it is currently Long-term.
 - `autorun.scr` import and this writer have not yet been end-to-end tested on this release. Keep recovery access and do not assume success from `dd` alone.
 - The password is temporarily embedded in the RAM image, not printed. The autorun deletes itself after execution, but confirm this on the test VM.
+
+## Источники
+
+- Образ CHR и опубликованная контрольная сумма SHA-256: `https://download.mikrotik.com/routeros/` (официальный сервер MikroTik).
+- Исходный код этого установщика: `https://github.com/aiv-spb/ubuntu-install-chr`.
+- Метод записи `/rw/autorun.scr` изучен по `skurudo/mikrotik-chr-installer` и нашей первой версии `aiv-spb/install-chr`; сторонний UEFI-образ и VPN-скрипты не используются.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only CHR preparation wizard. Never writes a block device."""
+"""Подготовка образа CHR без записи на блочное устройство."""
 import argparse
 import hashlib
 import ipaddress

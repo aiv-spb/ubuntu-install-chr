@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Inject basic static IPv4 and admin password into CHR RAW image partition 2.
+"""Записать статический IPv4 и настройки администратора в раздел 2 образа CHR.
 
-Experimental: follows the upstream installer's /rw/autorun.scr approach.
-Must run before the live disk overwrite, as root on the source Ubuntu.
+Экспериментальный метод /rw/autorun.scr из исходного установщика.
+Запускать от root до перезаписи диска Ubuntu.
 """
 import argparse
 import getpass
@@ -25,25 +25,36 @@ def network():
     routes = json.loads(run('ip', '-4', '-j', 'route', 'show', 'default', stdout=subprocess.PIPE, text=True).stdout)
     routes = [r for r in routes if r.get('gateway') and r.get('dev')]
     if len(routes) != 1:
-        raise ValueError(f'expected exactly one IPv4 default route, found {len(routes)}')
+        raise ValueError(f'Ожидался один маршрут по умолчанию IPv4, найдено {len(routes)}')
     dev, gateway = routes[0]['dev'], ipaddress.IPv4Address(routes[0]['gateway'])
     records = json.loads(run('ip', '-4', '-j', 'addr', 'show', 'dev', dev, stdout=subprocess.PIPE, text=True).stdout)
     addresses = [ipaddress.IPv4Interface(f"{a['local']}/{a['prefixlen']}")
                  for r in records for a in r.get('addr_info', []) if a.get('family') == 'inet' and a.get('scope') == 'global']
     if len(addresses) != 1:
-        raise ValueError(f'expected exactly one global IPv4 address on {dev}, found {len(addresses)}')
-    return dev, addresses[0], gateway
+        raise ValueError(f'Ожидался один глобальный IPv4-адрес на {dev}, найдено {len(addresses)}')
+    return dev, addresses[0], gateway, 'onlink' in routes[0].get('flags', [])
+
+
+def address_command(address, gateway, onlink):
+    """Для /32 явно указать сетевой адрес шлюза только при маршруте onlink."""
+    if address.network.prefixlen == 32:
+        if not onlink or gateway == address.ip:
+            raise ValueError('Для /32 нужен отдельный шлюз и маршрут onlink')
+        return f'/ip address add address={address} interface=ether1 network={gateway}'
+    if gateway not in address.network:
+        raise ValueError('Шлюз вне подсети; установка остановлена')
+    return f'/ip address add address={address} interface=ether1'
 
 
 def ssh_peer():
-    # OpenSSH sets these in the login session. Never infer the address from a
-    # hostname or public IP service; a jump host/NAT may be the real peer.
+    # OpenSSH передаёт адрес клиента в переменных сеанса. Не угадываем его
+    # по имени узла или внешнему сервису: SSH может идти через NAT/прыжковый узел.
     for key in ('SSH_CONNECTION', 'SSH_CLIENT'):
         fields = os.environ.get(key, '').split()
         if fields:
             try:
                 return ipaddress.IPv4Address(fields[0])
-            except ipaddress.AddressValueError:
+            except ipaddress.AddressValueОшибка:
                 pass
     return None
 
@@ -51,52 +62,48 @@ def ssh_peer():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--image', required=True, type=pathlib.Path)
-    parser.add_argument('--network-only', action='store_true', help='show detected network without changing image')
+    parser.add_argument('--network-only', action='store_true', help='показать сеть без изменения образа')
     args = parser.parse_args()
-    dev, address, gateway = network()
-    print(f'Detected Linux NIC: {dev}; IPv4: {address}; gateway: {gateway}; CHR NIC: ether1')
+    dev, address, gateway, onlink = network()
+    ipcmd = address_command(address, gateway, onlink)
+    print(f'Интерфейс Ubuntu: {dev}; IPv4: {address}; gateway: {gateway}; CHR NIC: ether1')
     peer = ssh_peer()
-    print(f'Detected SSH client for L777_admin: {peer}' if peer else
-          'SSH client IP not detected; installation will stop')
+    print(f'SSH-клиент для L777_admin: {peer}' if peer else
+          'IP SSH-клиента не найден; установка остановится')
     if args.network_only:
         return
     if os.geteuid() != 0:
-        raise ValueError('run as root')
-    password = getpass.getpass('Choose CHR admin password (5-64 letters/digits/._-): ')
+        raise ValueError('нужны права root')
+    password = getpass.getpass('Пароль администратора CHR (5–64 символа A-Z a-z 0-9 . _ -): ')
     if not re.fullmatch(r'[A-Za-z0-9._-]{5,64}', password):
-        raise ValueError('password must be 5-64 letters/digits/._-')
-    if getpass.getpass('Repeat CHR admin password: ') != password:
-        raise ValueError('passwords do not match')
-    raw_admin = input('Additional L777_admin IPv4/CIDR (comma-separated, optional): ')
+        raise ValueError('пароль: 5–64 символа A-Z a-z 0-9 . _ -')
+    if getpass.getpass('Повтори пароль администратора CHR: ') != password:
+        raise ValueError('пароли не совпадают')
+    raw_admin = input('Дополнительные IPv4/CIDR для L777_admin (через запятую, можно оставить пустым): ')
     admin_entries = ([str(peer)] if peer else []) + [
         entry.strip() for entry in raw_admin.split(',') if entry.strip()
     ]
     admin_entries = list(dict.fromkeys(admin_entries))
     if not admin_entries:
-        raise ValueError('at least one admin address is required')
+        raise ValueError('нужен хотя бы один адрес администратора')
     for entry in admin_entries:
         try:
             ipaddress.IPv4Network(entry, strict=False)
         except ValueError as exc:
-            raise ValueError(f'invalid admin IPv4/CIDR: {entry}') from exc
+            raise ValueError(f'некорректный IPv4/CIDR администратора: {entry}') from exc
     if not peer:
-        raise ValueError('SSH client IPv4 not detected; refusing to risk lockout')
-    if address.network.prefixlen == 32:
-        raise ValueError('/32 network is not validated; refusing')
-    if gateway not in address.network:
-        raise ValueError('gateway outside subnet is not validated; refusing')
+        raise ValueError('IPv4 SSH-клиента не найден; отказ во избежание потери доступа')
     image = args.image.resolve(strict=True)
     with image.open('rb') as f:
         mbr = f.read(512)
     if len(mbr) != 512 or mbr[510:] != b'\x55\xaa':
-        raise ValueError('image is not MBR')
+        raise ValueError('образ не содержит MBR')
     p2 = mbr[462:478]
     start, sectors = struct.unpack_from('<II', p2, 8)
     if not start or not sectors or (start + sectors) * 512 > image.stat().st_size:
-        raise ValueError('invalid CHR partition 2')
-    ipcmd = f'/ip address add address={address} interface=ether1'
-    # Portable equivalent of the owner's RouterOS export. Do not copy the
-    # opaque interface ID *4 from another router into a fresh CHR.
+        raise ValueError('некорректный раздел 2 образа CHR')
+    # Переносимый вариант экспорта RouterOS: не переносим непрозрачный ID
+    # интерфейса *4 с другого маршрутизатора в новый CHR.
     commands = [
         '/ip dhcp-client remove [find]',
         '/interface bridge add name=bridge',
@@ -146,12 +153,12 @@ def main():
             rw = pathlib.Path(mountpoint) / 'rw'
             rw.mkdir(exist_ok=True)
             target = rw / 'autorun.scr'
-            # The official image may contain a stock autorun.scr. We only
-            # modify the RAM-built copy, never the downloaded source image.
+            # В официальном образе может быть штатный autorun.scr. Меняем
+            # только копию образа в RAM, не исходный загруженный файл.
             if target.is_symlink() or (target.exists() and not target.is_file()):
-                raise ValueError('autorun.scr is not a regular file')
+                raise ValueError('autorun.scr не является обычным файлом')
             if target.exists():
-                print('Replacing existing autorun.scr in RAM image copy')
+                print('Замена autorun.scr в копии образа в RAM')
             with target.open('wb') as f:
                 f.write(autorun)
                 f.flush()
@@ -162,16 +169,16 @@ def main():
         run('mount', '-o', 'ro,' + options, str(image), mountpoint)
         try:
             if (pathlib.Path(mountpoint) / 'rw' / 'autorun.scr').read_bytes() != autorun:
-                raise ValueError('autorun verification failed')
+                raise ValueError('проверка записи autorun.scr не прошла')
         finally:
             run('umount', mountpoint)
-    print('autorun.scr written and read-back verified. Password was not printed; keep it securely.')
-    print('WARNING: network settings assume CHR ether1 corresponds to Linux ' + dev)
+    print('autorun.scr записан и прочитан обратно. Пароль не выводился; храни его безопасно.')
+    print('ВНИМАНИЕ: ожидается, что ether1 в CHR соответствует интерфейсу Ubuntu ' + dev)
 
 
 if __name__ == '__main__':
     try:
         main()
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:
-        print(f'Error: {exc}', file=sys.stderr)
+        print(f'Ошибка: {exc}', file=sys.stderr)
         sys.exit(1)

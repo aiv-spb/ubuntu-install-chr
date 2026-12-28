@@ -1,4 +1,4 @@
-"""Conservative Ubuntu network discovery; never guesses across multiple routes."""
+"""Осторожное определение сети Ubuntu без угадывания при нескольких маршрутах."""
 import ipaddress
 import json
 import subprocess
