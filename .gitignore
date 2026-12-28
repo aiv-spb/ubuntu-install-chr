@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+chr-downloads/
+*.img
+*.img.zip
+*.rsc
