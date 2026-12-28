@@ -1,5 +1,7 @@
 # Experimental MikroTik CHR installer for disposable Ubuntu BIOS VMs
 
+`bootstrap.sh` provides one interactive flow: install dependencies, clone this pinned test release, show disks, run a no-write preflight, then ask `YES` before invoking `--write`. The installer itself separately requires the exact `ERASE /dev/...` phrase. Never run this on a production server.
+
 **Warning:** `--write` irreversibly erases the entire selected system disk and reboots the VM. Use only on a disposable test VM with provider console/recovery access. This version has not yet passed an end-to-end VM test. Do not use on a production VPS.
 
 This replacement keeps Git history but removes the old split-partition and upstream VPN installers. It installs the official MikroTik CHR RAW image without a third partition. It does **not** use a third-party UEFI image: UEFI is detected automatically and refused before any disk write. `/32` and off-subnet gateways are also refused until tested.
