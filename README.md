@@ -1,6 +1,7 @@
 # Experimental MikroTik CHR installer for disposable Ubuntu BIOS VMs
 
 `bootstrap.sh` provides one interactive flow: install dependencies, clone this pinned test release, show disks, run a no-write preflight, then ask `YES` before invoking `--write`. The installer itself separately requires the exact `ERASE /dev/...` phrase. Never run this on a production server.
+It accepts a direct root SSH login or a normal SSH user with `sudo`; in both cases the SSH client address must be available in the environment.
 
 **Warning:** `--write` irreversibly erases the entire selected system disk and reboots the VM. Use only on a disposable test VM with provider console/recovery access. This version has not yet passed an end-to-end VM test. Do not use on a production VPS.
 
